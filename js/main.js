@@ -59,7 +59,7 @@
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   });
-  window.matchMedia('(min-width: 861px)').addEventListener('change', (mq) => { if (mq.matches) setMenu(false); });
+  window.matchMedia('(min-width: 1081px)').addEventListener('change', (mq) => { if (mq.matches) setMenu(false); });
 
   /* ---------- Enlace activo para anclas (Testimonios) ---------- */
   if (location.hash === '#testimonios') {
@@ -199,25 +199,158 @@
   }
 
   /* ---------- Carrusel de testimonios ---------- */
+  const REVIEWS_KEY = 'nanatatt_reviews';
+  const reviewTrack = $('#testimonios .slider__track');
+  const reviewForm = $('#review-form');
+
+  const getReviews = () => {
+    try { return JSON.parse(localStorage.getItem(REVIEWS_KEY) || '[]'); }
+    catch (_) { return []; }
+  };
+
+  const createReviewStars = (rating) => {
+    const stars = document.createElement('div');
+    stars.className = 'testimonial__stars';
+    stars.setAttribute('role', 'img');
+    stars.setAttribute('aria-label', `${rating} de 5 estrellas`);
+    for (let i = 0; i < rating; i += 1) {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('aria-hidden', 'true');
+      svg.setAttribute('focusable', 'false');
+      const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+      use.setAttribute('href', '#i-star');
+      svg.append(use);
+      stars.append(svg);
+    }
+    return stars;
+  };
+
+  const createReviewCard = (review) => {
+    const item = document.createElement('li');
+    item.className = 'testimonial';
+    item.append(createReviewStars(Number(review.rating)));
+
+    const quote = document.createElement('blockquote');
+    const text = document.createElement('p');
+    text.textContent = `“${review.comment}”`;
+    quote.append(text);
+    item.append(quote);
+
+    const figure = document.createElement('figure');
+    figure.style.margin = '0';
+    const figcaption = document.createElement('figcaption');
+    const avatar = document.createElement('span');
+    avatar.className = 'testimonial__avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    avatar.textContent = `${review.name.charAt(0).toUpperCase()}.`;
+    const details = document.createElement('span');
+    const name = document.createElement('span');
+    name.className = 'testimonial__name';
+    name.textContent = review.name;
+    const date = document.createElement('span');
+    date.className = 'testimonial__date';
+    date.textContent = review.date;
+    details.append(name, date);
+    figcaption.append(avatar, details);
+    figure.append(figcaption);
+    item.append(figure);
+    return item;
+  };
+
+  if (reviewTrack) {
+    const reviews = getReviews();
+    if (reviews.length) {
+      reviewTrack.textContent = '';
+      reviews.forEach((review) => reviewTrack.append(createReviewCard(review)));
+    }
+  }
+
+  if (reviewForm) {
+    const status = $('#review-status');
+    const ratingLabels = $$('.rating label', reviewForm);
+    const ratingInputs = $$('.rating input', reviewForm);
+
+    const paintRating = (value) => {
+      ratingLabels.forEach((label) => {
+        const input = document.getElementById(label.htmlFor);
+        label.classList.toggle('is-active', Number(input.value) <= value);
+      });
+    };
+
+    ratingLabels.forEach((label) => {
+      label.addEventListener('mouseenter', () => {
+        const input = document.getElementById(label.htmlFor);
+        paintRating(Number(input.value));
+      });
+      label.addEventListener('mouseleave', () => {
+        const checked = $('input[name="rating"]:checked', reviewForm);
+        paintRating(checked ? Number(checked.value) : 0);
+      });
+    });
+    ratingInputs.forEach((input) => input.addEventListener('change', () => paintRating(Number(input.value))));
+
+    reviewForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const name = $('#review-name', reviewForm).value.trim();
+      const comment = $('#review-comment', reviewForm).value.trim();
+      const checked = $('input[name="rating"]:checked', reviewForm);
+
+      status.className = 'review-form__status';
+      if (!name || !comment || comment.length < 10 || !checked) {
+        status.textContent = 'Completa tu nombre, una calificación y un comentario de al menos 10 caracteres.';
+        status.classList.add('is-error');
+        return;
+      }
+
+      const review = {
+        name,
+        comment,
+        rating: Number(checked.value),
+        date: new Date().toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' })
+      };
+      const reviews = [review, ...getReviews()].slice(0, 20);
+      try {
+        localStorage.setItem(REVIEWS_KEY, JSON.stringify(reviews));
+      } catch (_) {
+        status.textContent = 'No fue posible guardar el comentario en este navegador.';
+        status.classList.add('is-error');
+        return;
+      }
+
+      const empty = $('.testimonial--empty', reviewTrack);
+      empty?.remove();
+      reviewTrack.prepend(createReviewCard(review));
+      reviewTrack.dispatchEvent(new CustomEvent('testimonials:changed'));
+      reviewForm.reset();
+      paintRating(0);
+      status.textContent = '¡Gracias! Tu comentario quedó publicado.';
+      status.classList.add('is-ok');
+    });
+  }
+
   $$('[data-slider]').forEach((slider) => {
     const track = $('.slider__track', slider);
-    const slides = $$('.testimonial', track);
+    const slides = () => $$('.testimonial', track);
     const dotsWrap = $('.slider__dots', slider);
     const prev = $('[data-prev]', slider);
     const next = $('[data-next]', slider);
 
     const perView = () => {
-      const first = slides[0];
+      const first = slides()[0];
       if (!first) return 1;
       return Math.max(1, Math.round(track.clientWidth / first.getBoundingClientRect().width));
     };
-    const pages = () => Math.max(1, slides.length - perView() + 1);
+    const pages = () => Math.max(1, slides().length - perView() + 1);
     const current = () => {
-      const w = slides[0].getBoundingClientRect().width + parseFloat(getComputedStyle(track).columnGap || 0);
+      const first = slides()[0];
+      if (!first) return 0;
+      const w = first.getBoundingClientRect().width + parseFloat(getComputedStyle(track).columnGap || 0);
       return Math.round(track.scrollLeft / w);
     };
     const goTo = (i) => {
-      const target = slides[Math.max(0, Math.min(i, slides.length - 1))];
+      const list = slides();
+      const target = list[Math.max(0, Math.min(i, list.length - 1))];
+      if (!target) return;
       track.scrollTo({ left: target.offsetLeft - track.offsetLeft, behavior: reduceMotion ? 'auto' : 'smooth' });
     };
 
@@ -248,6 +381,7 @@
       if (e.key === 'ArrowRight') { e.preventDefault(); goTo(current() + 1); }
       if (e.key === 'ArrowLeft') { e.preventDefault(); goTo(current() - 1); }
     });
+    track.addEventListener('testimonials:changed', renderDots);
     window.addEventListener('resize', renderDots);
     renderDots();
   });
